@@ -1,37 +1,166 @@
-"""
-PROJECT ATLAS — Python Candidate Mission Controller (INCOMPLETE STARTER)
-
-Prefer Python over JavaScript?
-1. Open `candidate/atlas.config.json` and set:
-     "mode": "command",
-     "command": "python candidate/controller/mission_controller.py"
-2. Implement `run_mission(client)` below using the documented low-level tools.
-3. Run `npm run sim -- --scenario baseline --seed 42`, `npm run dev` (3D dashboard!),
-   `npm run benchmark`, and `npm run validate -- --level 1` — everything works identically!
-"""
 
 import sys
 from pathlib import Path
 
-# Allow importing the zero-dependency SDK client from sdk/python/
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "sdk" / "python"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
-from atlas_client import AtlasClient  # noqa: E402
+from atlas_client import AtlasClient
 
 
-def run_mission(client: AtlasClient) -> None:
+def move(client, position, yaw, speed=0.30):
+    result = client.move_to_pose(
+        client.create_top_down_pose(position, yaw),
+        {"speedScale": speed, "mode": "linear"}
+    )
+
+    if result.get("ok") is False:
+        raise RuntimeError(
+            f"Movement failed: {result.get('code')} - "
+            f"{result.get('message')}"
+        )
+
+    return result
+
+
+def run_mission(client):
     env = client.scan_environment()["data"]
-    state = client.get_robot_state()["data"]
-    print(f"[python-starter] Scenario: {env['scenarioId']} | TCP: {state['endEffectorPose']['position']}")
 
-    # TODO (Level 1):
-    # 1. Inspect env["objects"], env["destination"], and env["obstacles"].
-    # 2. Design and execute a collision-free pick-and-place sequence.
-    # 3. Verify grasp and release with client.inspect_gripper() and client.get_mission_status().
-    print("[python-starter] Mission controller is not yet implemented.")
+    objects = env["objects"]
+    destination = env["destination"]
+    obstacles = env["obstacles"]
+
+    target = next(
+        obj for obj in objects
+        if obj["id"] == destination["targetObjectId"]
+    )
+
+    obj_pose = client.get_object_pose(target["id"])["data"]
+
+    source = obj_pose.get("position", target["position"])
+    yaw = obj_pose.get("yaw", target.get("yaw", 0))
+    dest = destination["position"]
+
+    object_size = target.get("size", [0.07, 0.07, 0.08])
+    object_radius = max(object_size[0], object_size[1]) / 2
+
+    # Check whether a tall cylindrical obstacle exists.
+    pillar = next(
+        (
+            obstacle for obstacle in obstacles
+            if obstacle.get("type") == "cylinder"
+        ),
+        None
+    )
+
+    if pillar:
+        # Travel around the pillar instead of over it.
+        carry_z = max(0.28, source[2] + 0.16)
+
+        clearance = (
+            pillar["radius"] + object_radius + 0.06
+        )
+
+        route_x = pillar["position"][0] - clearance
+
+        # Keep the route inside the workspace.
+        workspace = env.get("workspace", {})
+        x_min = workspace.get("xMin", -0.75)
+        x_max = workspace.get("xMax", 0.85)
+
+        if route_x < x_min + 0.05:
+            route_x = pillar["position"][0] + clearance
+
+        if route_x > x_max - 0.05:
+            raise RuntimeError("No safe side route around pillar")
+
+        waypoints = [
+            [route_x, source[1], carry_z],
+            [route_x, dest[1], carry_z],
+            [dest[0], dest[1], carry_z]
+        ]
+
+    else:
+        # For other obstacles, travel above their highest point.
+        obstacle_tops = []
+
+        for obstacle in obstacles:
+            center_z = obstacle["position"][2]
+
+            if "height" in obstacle:
+                height = obstacle["height"]
+            elif "size" in obstacle:
+                height = obstacle["size"][2]
+            else:
+                height = 0
+
+            obstacle_tops.append(
+                center_z + height / 2 + 0.12
+            )
+
+        carry_z = max(
+            [0.40, source[2] + 0.16] + obstacle_tops
+        )
+
+        waypoints = [
+            [dest[0], dest[1], carry_z]
+        ]
+
+    above_source = [
+        source[0],
+        source[1],
+        carry_z
+    ]
+
+    grasp_pose = [
+        source[0],
+        source[1],
+        source[2] + 0.025
+    ]
+
+    client.open_gripper()
+
+    # Pick the object, retrying if necessary.
+    for attempt in range(3):
+        move(client, above_source, yaw, 0.30)
+        move(client, grasp_pose, yaw, 0.20)
+
+        client.close_gripper()
+        grip = client.inspect_gripper()
+
+        if grip.get("data", {}).get("holdingObjectId") == target["id"]:
+            break
+
+        client.open_gripper()
+    else:
+        raise RuntimeError("Unable to grasp EM-01")
+
+    # Lift the object.
+    move(client, above_source, yaw, 0.25)
+
+    # Follow the calculated safe route.
+    for waypoint in waypoints:
+        move(client, waypoint, yaw, 0.25)
+
+    # Release at the correct height.
+    grasp_offset = grasp_pose[2] - source[2]
+
+    release_pose = [
+        dest[0],
+        dest[1],
+        dest[2] + grasp_offset
+    ]
+
+    move(client, release_pose, yaw, 0.20)
+
+    client.open_gripper()
+
+    status = client.get_mission_status()
+    print("Mission status:", status)
+
+    return status
 
 
 if __name__ == "__main__":
-    atlas = AtlasClient()
-    run_mission(atlas)
+    with AtlasClient() as client:
+        run_mission(client)
