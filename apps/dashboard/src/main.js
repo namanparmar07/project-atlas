@@ -8,7 +8,6 @@
 import { SimulationEngine, DEFAULT_BASELINE_SCENARIO } from '../../../packages/simulation-engine/index.js';
 import { createRobotTools } from '../../../packages/robot-tools/index.js';
 import { runMission } from '../../../candidate/controller/missionController.js';
-import * as blackBoxStore from '../../../candidate/black-box/store.js';
 import { AtlasScene3D } from './scene3d.js';
 
 const scene3d = new AtlasScene3D(document.getElementById('scene-container'));
@@ -391,11 +390,13 @@ elScenario.addEventListener('change', resetScene);
 
 // Level 2 Black Box scaffold hooks
 document.getElementById('btn-bb-load').addEventListener('click', async () => {
-  const res = await blackBoxStore.listEntries();
+  const response = await fetch('/api/black-box');
+  const res = await response.json();
   document.getElementById('blackbox-output').textContent = JSON.stringify(res, null, 2);
 });
 document.getElementById('btn-bb-export').addEventListener('click', async () => {
-  const res = await blackBoxStore.exportHandover();
+  const response = await fetch('/api/black-box');
+  const res = await response.json();
   document.getElementById('blackbox-output').textContent = JSON.stringify(res, null, 2);
 });
 
