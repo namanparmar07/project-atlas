@@ -1,42 +1,48 @@
-/**
- * PROJECT ATLAS — Engineering Black Box Scaffold (Level 2)
- *
- * Optional JavaScript starter module. In Level 2, you may implement this file OR
- * use any language/format you prefer (e.g., handover.json, handover.md, Python CLI, SQLite)
- * inside `candidate/black-box/`.
- */
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+
+const FILE = resolve('candidate/black-box/handover.json');
 
 export const BLACK_BOX_STATUS = {
-  implemented: false,
-  message: 'Level 2 Black Box handover is not yet implemented.',
+  implemented: true,
+  message: 'Persistent JSON handover store is ready.',
 };
 
-/**
- * Save a contextual engineering record.
- * @param {object} _entry
- */
-export async function saveEntry(_entry) {
-  return { ok: false, implemented: false, message: BLACK_BOX_STATUS.message };
+async function load() {
+  try {
+    return JSON.parse(await readFile(FILE, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return { entries: [] };
+  }
 }
 
-/**
- * List stored engineering context entries.
- */
+export async function saveEntry(entry) {
+  if (!entry || typeof entry !== 'object') {
+    return { ok: false, message: 'Entry must be an object.' };
+  }
+  const data = await load();
+  data.entries.push({ ...entry, savedAt: new Date().toISOString() });
+  await mkdir(dirname(FILE), { recursive: true });
+  await writeFile(FILE, JSON.stringify(data, null, 2));
+  return { ok: true, entry };
+}
+
 export async function listEntries() {
-  return { ok: false, implemented: false, entries: [], message: BLACK_BOX_STATUS.message };
+  const data = await load();
+  return { ok: true, entries: data.entries };
 }
 
-/**
- * Query relevant context entries for a problem, file, or scenario.
- * @param {object} _query
- */
-export async function queryEntries(_query = {}) {
-  return { ok: false, implemented: false, entries: [], message: BLACK_BOX_STATUS.message };
+export async function queryEntries(query = {}) {
+  const data = await load();
+  const term = String(query.text || query.term || '').toLowerCase();
+  const entries = data.entries.filter(entry =>
+    JSON.stringify(entry).toLowerCase().includes(term)
+  );
+  return { ok: true, entries };
 }
 
-/**
- * Generate a concise shift-handover summary for a fresh engineering / AI agent session.
- */
 export async function exportHandover() {
-  return { ok: false, implemented: false, summary: null, message: BLACK_BOX_STATUS.message };
+  const data = await load();
+  return { ok: true, summary: data };
 }

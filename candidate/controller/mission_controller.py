@@ -81,30 +81,59 @@ def run_mission(client):
         ]
 
     else:
-        # For other obstacles, travel above their highest point.
-        obstacle_tops = []
+        # Find a safe vertical corridor between overlapping box obstacles.
+        half_height = object_size[2] / 2
+        clearance = 0.04
+        corridors = []
 
+        boxes = []
         for obstacle in obstacles:
-            center_z = obstacle["position"][2]
+            size = obstacle.get("size")
+            if size and len(size) >= 3:
+                center = obstacle["position"]
+                boxes.append({
+                    "xmin": center[0] - size[0] / 2,
+                    "xmax": center[0] + size[0] / 2,
+                    "ymin": center[1] - size[1] / 2,
+                    "ymax": center[1] + size[1] / 2,
+                    "bottom": center[2] - size[2] / 2,
+                    "top": center[2] + size[2] / 2
+                })
 
-            if "height" in obstacle:
-                height = obstacle["height"]
-            elif "size" in obstacle:
-                height = obstacle["size"][2]
-            else:
-                height = 0
+        for lower in boxes:
+            for upper in boxes:
+                if lower["top"] >= upper["bottom"]:
+                    continue
 
-            obstacle_tops.append(
-                center_z + height / 2 + 0.12
-            )
+                overlap_x = min(lower["xmax"], upper["xmax"]) - max(lower["xmin"], upper["xmin"])
+                overlap_y = min(lower["ymax"], upper["ymax"]) - max(lower["ymin"], upper["ymin"])
 
-        carry_z = max(
-            [0.40, source[2] + 0.16] + obstacle_tops
-        )
+                if overlap_x <= 0 or overlap_y <= 0:
+                    continue
 
-        waypoints = [
-            [dest[0], dest[1], carry_z]
-        ]
+                low_z = lower["top"] + half_height + clearance
+                high_z = upper["bottom"] - half_height - clearance
+
+                if high_z > low_z:
+                    corridors.append((high_z - low_z, (low_z + high_z) / 2))
+
+        if corridors:
+            carry_z = max(corridors, key=lambda item: item[0])[1] - 0.06
+        else:
+            obstacle_tops = []
+            for obstacle in obstacles:
+                center_z = obstacle["position"][2]
+                if "height" in obstacle:
+                    height = obstacle["height"]
+                elif "size" in obstacle:
+                    height = obstacle["size"][2]
+                else:
+                    height = 0
+                obstacle_tops.append(center_z + height / 2 + half_height + clearance)
+
+            carry_z = max([0.40, source[2] + 0.16] + obstacle_tops)
+
+        waypoints = [[dest[0], dest[1], carry_z]]
 
     above_source = [
         source[0],
